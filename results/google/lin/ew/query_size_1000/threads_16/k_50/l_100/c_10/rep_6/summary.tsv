@@ -1,2 +1,0 @@
-avg_error	c	exp_rep	k	l	max_error	method	min_error	n_threads	query_size	time
-0.002204681252	10	6	50	100	0.01560874164	ew	3.895661047e-09	16	1000	304.0562878

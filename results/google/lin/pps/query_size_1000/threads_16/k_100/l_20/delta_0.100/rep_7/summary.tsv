@@ -1,2 +1,0 @@
-avg_error	delta	exp_rep	k	l	max_error	method	min_error	n_threads	query_size	time
-0.005382555608	0.1	7	100	20	0.01775401964	pps	1.861836143e-09	16	1000	1114.02872
