@@ -148,7 +148,7 @@ if __name__ == "__main__":
     summaries_df.to_csv(Path(args.output_dir) / "summary.tsv", sep="\t", index=False)
 
     # compute min, max, mean and median centralities computed by the baseline exact approach
-    query_size = -1
+    query_size = 1000
     n_threads = 16
     stats_df = estimate_exact_stats(original_df, input_path, baseline_name, baseline_k, query_size, n_threads)
     stats_df.to_csv(Path(args.output_dir) / "exact_stats.tsv", sep="\t", index=False)
