@@ -945,6 +945,188 @@ def time_error_plots(lin_plot_df, harmonic_plot_df, palette, markers, methods_or
     # save the plot
     plt.savefig(output_path, bbox_inches="tight", bbox_extra_artists=extra_artists)
 
+def times_errors_k_l_plot(plot_df, centrality, palette, n_threads, c, delta, methods_order, datasets_order, output_path, k_values=(20, 50, 100), l_values=(20, 50, 100), n_cols=3, title=None, height=12):
+    """
+    Creates a single figure with the errors (top block, labeled (a)) and the running times (bottom block, labeled (b))
+    across different values of k (x axis), with one subplot per dataset in each block. Colors encode the methods and,
+    for the approximate methods, different luminances of the same color encode the different values of l. The exact
+    method does not depend on l, so it has a single bar for each value of k. The legend and the title are shared.
+    """
+
+    # filter the dataframe by keeping only required data
+    df = plot_df[
+        (plot_df["Centrality"] == centrality) &
+        (plot_df["n_threads"] == n_threads) &
+        (plot_df["k"].isin(k_values))
+    ]
+    ew_mask = (df["Method"] == "ew") & (df["l"].isin(l_values))
+    if centrality == "lin":
+        ew_mask &= df["c"] == c
+    pps_mask = (df["Method"] == "pps") & (df["l"].isin(l_values)) & (df["delta"] == delta)
+    df = df[(df["Method"] == "mc") | ew_mask | pps_mask][["Dataset", "Method", "k", "l", "Time", "MAE"]].copy()
+
+    # map the names of the methods
+    prefix = "Lin" if centrality == "lin" else "Harm"
+    df["Method"] = df["Method"].map({"mc": "MC-Exact", "ew": f"{framework}-{prefix}EW", "pps": f"{framework}-{prefix}PPS"})
+    df["k"] = df["k"].astype(int)
+    k_order = [k for k in sorted(k_values) if k in set(df["k"])]
+
+    # create a label for each combination of method and l (a single one for the exact method)
+    def config_label(method, l):
+        return method if method == "MC-Exact" else rf"{method} ($\ell={int(l)}$)"
+    df["Config"] = [config_label(m, l) for m, l in zip(df["Method"], df["l"])]
+
+    # order of the bars and colors: the color of the method, with increasing luminance for increasing values of l
+    configs_order = []
+    config_palette = {}
+    legend_rows = []
+    for method in methods_order:
+        if method == "MC-Exact":
+            configs_order.append(method)
+            config_palette[method] = palette[method]
+            legend_rows.append([method])
+        else:
+            shades = sns.light_palette(palette[method], n_colors=len(l_values) + 1)[1:]
+            row = []
+            for l, shade in zip(sorted(l_values), shades):
+                label = config_label(method, l)
+                configs_order.append(label)
+                config_palette[label] = shade
+                row.append(label)
+            legend_rows.append(row)
+
+    # close any previously opened subplot
+    plt.close()
+
+    # set theme and style
+    sns.set_theme("paper", font_scale=1.0)
+    sns.set_style("whitegrid")
+    plt.rcParams.update({"text.usetex": USE_LATEX, "font.family": "serif" if USE_LATEX else "sans-serif"})
+
+    # compute the number of rows of subplots in each block
+    n_rows = int(np.ceil(len(datasets_order) / n_cols))
+
+    # initialize the figure with two blocks (subfigures), one above the other: errors on top, times below
+    # (the width sets the size of the fonts once the figure is scaled to \textwidth, the height only the height of the subplots)
+    fig = plt.figure(figsize=(5 * n_cols, height), layout="constrained")
+    subfig_errors, subfig_times = fig.subfigures(2, 1, hspace=0.03)
+
+    # little space among the rows of subplots and among the blocks, to make the figure compact
+    fig.get_layout_engine().set(hspace=0.02, h_pad=0.02)
+
+    # labels of the blocks and of their axes, which must be passed to savefig, otherwise they get cropped
+    extra_artists = []
+
+    # (subfigure, measured value, label of the y axis, label below the block) for each block
+    blocks = [
+        (subfig_errors, "MAE", "Error (MAE)", "(a)"),
+        (subfig_times, "Time", "Time (s)", "(b)"),
+    ]
+
+    # iterate over the blocks
+    for subfig, y, y_label_text, block_label in blocks:
+
+        # initialize the subplots of the block
+        axes = subfig.subplots(n_rows, n_cols, squeeze=False)
+        axes = axes.flatten()
+
+        # iterate over the subplots and datasets
+        for i, (ax, dataset) in enumerate(zip(axes, datasets_order)):
+
+            # extract the current dataset
+            dataset_df = df[df["Dataset"] == dataset]
+
+            # create the barplot: one group of bars per value of k, one bar per method and value of l
+            sns.barplot(
+                data=dataset_df,
+                x="k",
+                y=y,
+                hue="Config",
+                order=k_order,
+                hue_order=configs_order,
+                palette=config_palette,
+                errorbar="sd",
+                err_kws={"linewidth": 1},
+                ax=ax,
+                saturation=1
+            )
+
+            # remove the legend: we want a single legend for the whole figure
+            if ax.get_legend() is not None:
+                ax.get_legend().remove()
+
+            # set title, axes labels and ticks
+            ax.set_title(bold(dataset), fontsize=18, fontweight="bold")
+            ax.set_xlabel("")
+            ax.set_ylabel("")
+            ax.tick_params(axis="both", which="both", labelsize=16)
+
+            # set the range and the format of the y axis
+            if y == "MAE":
+                # make the y axis start from 0, with few ticks (the subplots are short) and exact 3-decimal labels
+                if centrality == "harmonic":
+                    ax.set_ylim(0, 0.012)
+                    ax.yaxis.set_major_locator(ticker.MultipleLocator(0.002))
+                else:
+                    ax.set_ylim(0, 0.020)
+                    ax.yaxis.set_major_locator(ticker.MultipleLocator(0.004))
+                ax.yaxis.set_major_formatter(ticker.FormatStrFormatter("%.3f"))
+            else:
+                # log scale with the same range in all subplots, labeling every other power of 10 (the subplots are short)
+                ax.set_yscale("log")
+                ax.set_ylim(1e-3, 1e8)
+                ax.yaxis.set_major_locator(ticker.FixedLocator([1e-2, 1e0, 1e2, 1e4, 1e6, 1e8]))
+                ax.yaxis.set_major_formatter(ticker.LogFormatterMathtext(base=10))
+                ax.yaxis.set_minor_formatter(ticker.NullFormatter())
+
+            # show the values of the y axis only in the first subplot of each row (all subplots share the same range)
+            if i % n_cols != 0:
+                ax.tick_params(axis="y", labelleft=False)
+
+            # show the values of k only in the last row of the block (all subplots share the same values)
+            if i < (n_rows - 1) * n_cols:
+                ax.tick_params(axis="x", labelbottom=False)
+
+        # hide unused subplots if the grid is larger than the number of datasets
+        for ax in axes[len(datasets_order):]:
+            ax.set_visible(False)
+
+        # label of the x axis under the central subplot of the last row, and label of the block below it
+        axes[(n_rows - 1) * n_cols + n_cols // 2].set_xlabel(r"Number of Sampled Possible Worlds $k$", fontsize=18)
+        extra_artists.append(subfig.supxlabel(bold(block_label), fontsize=18, fontweight="bold"))
+
+        # label of the y axis of the block
+        extra_artists.append(subfig.supylabel(y_label_text, fontsize=18))
+
+    # create a single, shared legend above the whole figure, with one row per method and one column per value of l:
+    # matplotlib fills legends column by column, so the handles are listed column by column, padding the shorter rows
+    n_legend_cols = max(len(row) for row in legend_rows)
+    handles = []
+    for j in range(n_legend_cols):
+        for row in legend_rows:
+            if j < len(row):
+                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+            else:
+                handles.append(Patch(visible=False, label=""))
+    legend = fig.legend(
+        handles=handles,
+        title="Method",
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=n_legend_cols,
+        frameon=False,
+        title_fontsize=18,
+        fontsize=16
+    )
+
+    # add the title of the figure, if any
+    extra_artists.append(legend)
+    if title is not None:
+        extra_artists.append(add_title(fig, title, legend))
+
+    # save the plot
+    plt.savefig(output_path, bbox_inches="tight", bbox_extra_artists=extra_artists)
+
 def parse_args():
 
     # define the parser
@@ -1082,6 +1264,10 @@ if __name__ == "__main__":
     time_error_plots(lin_plot_df, harmonic_plot_df, palette, markers, methods_order_lin, methods_order_harmonic, datasets_order, Path(args.output_dir) / "summary_plot.pdf", title=r"Error over Running Time")
     times_k_l_plot(summaries_df, "lin", palette, n_threads, c, delta, methods_order_lin, datasets_order, Path(args.output_dir) / "lin_times_k_l.pdf", title=r"Running Time over $k$ and $\ell$")
     times_k_l_plot(summaries_df, "harmonic", palette, n_threads, c, delta, methods_order_harmonic, datasets_order, Path(args.output_dir) / "harmonic_times_k_l.pdf", title=r"Running Time over $k$ and $\ell$")
+    
+    times_errors_k_l_plot(summaries_df, "harmonic", palette, n_threads, c, delta, methods_order_harmonic, datasets_order, Path(args.output_dir) / "harmonic_errors_times_k_l.pdf", title=r"Harmonic Centrality Error and Running Time over $k$ and $\ell$")
+    times_errors_k_l_plot(summaries_df, "lin", palette, n_threads, c, delta, methods_order_lin, datasets_order, Path(args.output_dir) / "lin_errors_times_k_l.pdf", title=r"Lin's Index Error and Running Time over $k$ and $\ell$")
+    
     times_configs_plot(summaries_df, colors, n_threads, datasets_order, Path(args.output_dir) / "harmonic_times_config.pdf", title=r"Running Time over Smaller $\ell$")
     errors_k_l_plot(summaries_df, "lin", palette, n_threads, c, delta, methods_order_lin, datasets_order, Path(args.output_dir) / "lin_errors_k_l.pdf", title=r"Error over $k$ and $\ell$")
     errors_k_l_plot(summaries_df, "harmonic", palette, n_threads, c, delta, methods_order_harmonic, datasets_order, Path(args.output_dir) / "harmonic_errors_k_l.pdf", title=r"Error over $k$ and $\ell$")
