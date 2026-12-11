@@ -1282,6 +1282,334 @@ def times_errors_configs_plot(plot_df, colors, n_threads, datasets_order, output
     # save the plot
     plt.savefig(output_path, bbox_inches="tight", bbox_extra_artists=extra_artists)
 
+def times_errors_delta_plots(plot_df, palette, n_threads, k, l, datasets_order, output_path, title=None, height=11):
+    """
+    Creates a single figure with two blocks, one above the other: harmonic centrality (top, labeled (a)) and Lin's index
+    (bottom, labeled (b)). Each block shows the errors (first row) and the running times (second row) of the PPS method
+    across different values of delta, with k and l fixed, with one column per dataset. The legend and the title are shared.
+    """
+
+    # filter the dataframe by keeping only required data (both centralities)
+    df = plot_df[
+        (plot_df["Method"] == "pps") &
+        (plot_df["n_threads"] == n_threads) &
+        (plot_df["k"] == k) &
+        (plot_df["l"] == l)
+    ][["Centrality", "Dataset", "delta", "Time", "MAE"]].copy()
+
+    # use the values of delta as compact labels (e.g. 0.01 instead of 0.010000), sorted by value
+    delta_values = sorted(df["delta"].unique())
+    df["delta"] = df["delta"].map(lambda d: f"{d:g}")
+    delta_order = [f"{d:g}" for d in delta_values]
+
+    # close any previously opened subplot
+    plt.close()
+
+    # set theme and style
+    sns.set_theme("paper", font_scale=1.0)
+    sns.set_style("whitegrid")
+    plt.rcParams.update({"text.usetex": USE_LATEX, "font.family": "serif" if USE_LATEX else "sans-serif"})
+
+    # initialize the figure with two blocks (subfigures), one above the other: harmonic centrality on top, Lin's index below
+    # (the width sets the size of the fonts once the figure is scaled to \textwidth, the height only the height of the subplots)
+    n_cols = len(datasets_order)
+    fig = plt.figure(figsize=(15, height), layout="constrained")
+    subfig_harmonic, subfig_lin = fig.subfigures(2, 1, hspace=0.03)
+
+    # little space among the rows of subplots, to make the figure compact
+    fig.get_layout_engine().set(hspace=0.02, h_pad=0.02)
+
+    # labels of the blocks and of their axes, which must be passed to savefig, otherwise they get cropped
+    extra_artists = []
+
+    # colors of the PPS methods: the PPS color, lighter (blended with white) for the harmonic centrality,
+    # darker (blended with black) for Lin's index
+    pps_base = to_rgba(palette[f"{framework}-LinPPS"])
+    pps_colors = {
+        f"{framework}-HarmPPS": sns.light_palette(pps_base, n_colors=3)[1],
+        f"{framework}-LinPPS": tuple(0.65 * channel for channel in pps_base[:3]),
+    }
+
+    # (subfigure, centrality, PPS method, label below the block) for each block
+    blocks = [
+        (subfig_harmonic, "harmonic", f"{framework}-HarmPPS", "(a)"),
+        (subfig_lin, "lin", f"{framework}-LinPPS", "(b)"),
+    ]
+
+    # iterate over the blocks
+    for subfig, centrality, method, block_label in blocks:
+
+        # color of the PPS method of the current centrality
+        pps_color = pps_colors[method]
+
+        # nested subfigure holding the subplots, so that the label of the x axis (delta) can be placed below them
+        # and the label of the block below the label of the x axis
+        inner = subfig.subfigures(1, 1)
+        axes = inner.subplots(2, n_cols, squeeze=False)
+
+        # extract the data of the current centrality
+        centrality_df = df[df["Centrality"] == centrality]
+
+        # iterate over the datasets (columns)
+        for j, dataset in enumerate(datasets_order):
+
+            # extract the current dataset
+            dataset_df = centrality_df[centrality_df["Dataset"] == dataset]
+
+            # first row: barplot of the errors, one bar per value of delta, all with the color of the PPS method
+            ax_error = axes[0, j]
+            sns.barplot(
+                data=dataset_df,
+                x="delta",
+                y="MAE",
+                order=delta_order,
+                errorbar="sd",
+                err_kws={"linewidth": 1},
+                color=pps_color,
+                ax=ax_error,
+                saturation=1
+            )
+
+            # second row: barplot of the running times, one bar per value of delta, all with the color of the PPS method
+            ax_time = axes[1, j]
+            sns.barplot(
+                data=dataset_df,
+                x="delta",
+                y="Time",
+                errorbar="sd",
+                err_kws={"linewidth": 1},
+                order=delta_order,
+                color=pps_color,
+                ax=ax_time,
+                saturation=1
+            )
+
+            # set the title (dataset name) only on the first row of the block
+            ax_error.set_title(bold(dataset), fontsize=18, fontweight="bold")
+
+            # remove the labels of the axes and set the size of the ticks
+            for ax in [ax_error, ax_time]:
+                ax.set_xlabel("")
+                ax.set_ylabel("")
+                ax.tick_params(axis="both", which="both", labelsize=16)
+
+                # smaller labels for the values of delta, otherwise they overlap in the narrow subplots
+                ax.tick_params(axis="x", which="both", labelsize=13)
+
+            # show the values of delta only in the second row (both rows share the same values)
+            ax_error.tick_params(axis="x", labelbottom=False)
+
+            # make the y axis of the errors start from 0, with few ticks (the subplots are short) and exact 3-decimal labels
+            ax_error.set_ylim(0, 0.005)
+            ax_error.yaxis.set_major_locator(ticker.MultipleLocator(0.001))
+            ax_error.yaxis.set_major_formatter(ticker.FormatStrFormatter("%.3f"))
+
+            # set the y axis of the times to log scale with the same range in all subplots, labeling every other power of 10
+            ax_time.set_yscale("log")
+            ax_time.set_ylim(1e-2, 1e5)
+            ax_time.yaxis.set_major_locator(ticker.FixedLocator([1e-2, 1e0, 1e2, 1e4]))
+            ax_time.yaxis.set_major_formatter(ticker.LogFormatterMathtext(base=10))
+            ax_time.yaxis.set_minor_formatter(ticker.NullFormatter())
+
+            # show the values of the y axis only in the first column (all subplots of a row share the same range)
+            if j > 0:
+                ax_error.tick_params(axis="y", labelleft=False)
+                ax_time.tick_params(axis="y", labelleft=False)
+
+        # set the labels of the y axes on the first column, one per row
+        axes[0, 0].set_ylabel("Error (MAE)", fontsize=18)
+        axes[1, 0].set_ylabel("Time (s)", fontsize=18)
+
+        # label of the x axis below the subplots, and label of the block below it
+        extra_artists.append(inner.supxlabel(r"$\delta$", fontsize=18))
+        extra_artists.append(subfig.supxlabel(bold(block_label), fontsize=18, fontweight="bold"))
+
+    # create a single, shared legend above the whole figure, with the PPS method of each centrality
+    handles = [Patch(facecolor=pps_colors[method], label=method) for _, _, method, _ in blocks]
+    legend = fig.legend(
+        handles=handles,
+        title="Method",
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=len(handles),
+        frameon=False,
+        title_fontsize=18,
+        fontsize=16
+    )
+    extra_artists.append(legend)
+
+    # add the title of the figure, if any
+    if title is not None:
+        extra_artists.append(add_title(fig, title, legend))
+
+    # save the plot
+    plt.savefig(output_path, bbox_inches="tight", bbox_extra_artists=extra_artists)
+
+def sensitivity_plot(plot_df, palette, n_threads, k, l, datasets_order, output_path, title=None, height=15):
+    """
+    Creates a single figure with three blocks, one below the other: HarmPPS across different values of delta (labeled (a)),
+    LinPPS across different values of delta (labeled (b)) and LinEW across different values of c (labeled (c)), with k and
+    l fixed. Each block shows the errors (first row) and the running times (second row), with one column per dataset.
+    The legend and the title are shared.
+    """
+
+    # colors of the methods: the PPS color, lighter (blended with white) for the harmonic centrality and darker
+    # (blended with black) for Lin's index, and the EW color for LinEW
+    pps_base = to_rgba(palette[f"{framework}-LinPPS"])
+    method_colors = {
+        f"{framework}-HarmPPS": sns.light_palette(pps_base, n_colors=3)[1],
+        f"{framework}-LinPPS": tuple(0.65 * channel for channel in pps_base[:3]),
+        f"{framework}-LinEW": palette[f"{framework}-LinEW"],
+    }
+
+    # close any previously opened subplot
+    plt.close()
+
+    # set theme and style
+    sns.set_theme("paper", font_scale=1.0)
+    sns.set_style("whitegrid")
+    plt.rcParams.update({"text.usetex": USE_LATEX, "font.family": "serif" if USE_LATEX else "sans-serif"})
+
+    # initialize the figure with three blocks (subfigures), one below the other
+    # (the width sets the size of the fonts once the figure is scaled to \textwidth, the height only the height of the subplots)
+    n_cols = len(datasets_order)
+    fig = plt.figure(figsize=(15, height), layout="constrained")
+    subfigs = fig.subfigures(3, 1, hspace=0.03)
+
+    # little space among the rows of subplots, to make the figure compact
+    fig.get_layout_engine().set(hspace=0.02, h_pad=0.02)
+
+    # labels of the blocks and of their axes, which must be passed to savefig, otherwise they get cropped
+    extra_artists = []
+
+    # (subfigure, centrality, method, varying parameter, label of the x axis, name of the method, label below the block)
+    blocks = [
+        (subfigs[0], "harmonic", "pps", "delta", r"$\delta$", f"{framework}-HarmPPS", "(a)"),
+        (subfigs[1], "lin", "pps", "delta", r"$\delta$", f"{framework}-LinPPS", "(b)"),
+        (subfigs[2], "lin", "ew", "c", r"$c$", f"{framework}-LinEW", "(c)"),
+    ]
+
+    # iterate over the blocks
+    for subfig, centrality, method, param, x_label_text, method_name, block_label in blocks:
+
+        # filter the dataframe by keeping only the data of the current block
+        df = plot_df[
+            (plot_df["Centrality"] == centrality) &
+            (plot_df["Method"] == method) &
+            (plot_df["n_threads"] == n_threads) &
+            (plot_df["k"] == k) &
+            (plot_df["l"] == l)
+        ][["Dataset", param, "Time", "MAE"]].copy()
+
+        # use the values of the parameter as compact labels (e.g. 0.01 instead of 0.010000, 5 instead of 5.0), sorted by value
+        param_values = sorted(df[param].unique())
+        df[param] = df[param].map(lambda v: f"{v:g}")
+        param_order = [f"{v:g}" for v in param_values]
+
+        # color of the method of the current block
+        color = method_colors[method_name]
+
+        # nested subfigure holding the subplots, so that the label of the x axis can be placed below them
+        # and the label of the block below the label of the x axis
+        inner = subfig.subfigures(1, 1)
+        axes = inner.subplots(2, n_cols, squeeze=False)
+
+        # iterate over the datasets (columns)
+        for j, dataset in enumerate(datasets_order):
+
+            # extract the current dataset
+            dataset_df = df[df["Dataset"] == dataset]
+
+            # first row: barplot of the errors, one bar per value of the parameter
+            ax_error = axes[0, j]
+            sns.barplot(
+                data=dataset_df,
+                x=param,
+                y="MAE",
+                order=param_order,
+                errorbar="sd",
+                err_kws={"linewidth": 1},
+                color=color,
+                ax=ax_error,
+                saturation=1
+            )
+
+            # second row: barplot of the running times, one bar per value of the parameter
+            ax_time = axes[1, j]
+            sns.barplot(
+                data=dataset_df,
+                x=param,
+                y="Time",
+                order=param_order,
+                errorbar="sd",
+                err_kws={"linewidth": 1},
+                color=color,
+                ax=ax_time,
+                saturation=1
+            )
+
+            # set the title (dataset name) only on the first row of the block
+            ax_error.set_title(bold(dataset), fontsize=18, fontweight="bold")
+
+            # remove the labels of the axes and set the size of the ticks
+            for ax in [ax_error, ax_time]:
+                ax.set_xlabel("")
+                ax.set_ylabel("")
+                ax.tick_params(axis="both", which="both", labelsize=16)
+
+                # smaller labels for the values of delta, otherwise they overlap in the narrow subplots
+                if param == "delta":
+                    ax.tick_params(axis="x", which="both", labelsize=13)
+
+            # show the values of the parameter only in the second row (both rows share the same values)
+            ax_error.tick_params(axis="x", labelbottom=False)
+
+            # make the y axis of the errors start from 0, with a tick every 0.001 (so that the 3-decimal labels are exact)
+            ax_error.set_ylim(0, 0.005)
+            ax_error.yaxis.set_major_locator(ticker.MultipleLocator(0.001))
+            ax_error.yaxis.set_major_formatter(ticker.FormatStrFormatter("%.3f"))
+
+            # set the y axis of the times to log scale with the same range in all subplots, labeling every other power of 10
+            ax_time.set_yscale("log")
+            ax_time.set_ylim(1e-2, 1e6)
+            ax_time.yaxis.set_major_locator(ticker.FixedLocator([1e-2, 1e0, 1e2, 1e4, 1e6]))
+            ax_time.yaxis.set_major_formatter(ticker.LogFormatterMathtext(base=10))
+            ax_time.yaxis.set_minor_formatter(ticker.NullFormatter())
+
+            # show the values of the y axis only in the first column (all subplots of a row share the same range)
+            if j > 0:
+                ax_error.tick_params(axis="y", labelleft=False)
+                ax_time.tick_params(axis="y", labelleft=False)
+
+        # set the labels of the y axes on the first column, one per row
+        axes[0, 0].set_ylabel("Error (MAE)", fontsize=18)
+        axes[1, 0].set_ylabel("Time (s)", fontsize=18)
+
+        # label of the x axis below the subplots, and label of the block below it
+        extra_artists.append(inner.supxlabel(x_label_text, fontsize=18))
+        extra_artists.append(subfig.supxlabel(bold(block_label), fontsize=18, fontweight="bold"))
+
+    # create a single, shared legend above the whole figure, with the method of each block
+    handles = [Patch(facecolor=method_colors[method_name], label=method_name) for *_, method_name, _ in blocks]
+    legend = fig.legend(
+        handles=handles,
+        title="Method",
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
+        ncol=len(handles),
+        frameon=False,
+        title_fontsize=18,
+        fontsize=16
+    )
+    extra_artists.append(legend)
+
+    # add the title of the figure, if any
+    if title is not None:
+        extra_artists.append(add_title(fig, title, legend))
+
+    # save the plot
+    plt.savefig(output_path, bbox_inches="tight", bbox_extra_artists=extra_artists)
+
 def parse_args():
 
     # define the parser
@@ -1426,6 +1754,12 @@ if __name__ == "__main__":
     # times_configs_plot(summaries_df, colors, n_threads, datasets_order, Path(args.output_dir) / "harmonic_times_config.pdf", title=r"Running Time over Smaller $\ell$")
     # errors_configs_plot(summaries_df, colors, n_threads, datasets_order, Path(args.output_dir) / "harmonic_errors_config.pdf", title=r"Error over Smaller $\ell$")
 
+    # times_errors_delta_plot(summaries_df, "harmonic", palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "harmonic_times_errors_delta.pdf", title=r"Error and Time over $\delta$")
+    # times_errors_delta_plot(summaries_df, "lin", palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "lin_times_errors_delta.pdf", title=r"Error and Time over $\delta$")
+    
+    # times_errors_c_plot(summaries_df, palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "lin_times_errors_c.pdf", title=r"Error and Time over $c$")
+    # times_errors_delta_plots(summaries_df, palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "times_errors_delta.pdf", title=r"Error and Running Time over $\delta$")
+    
     times_errors_k_l_plot(summaries_df, "harmonic", palette, n_threads, c, delta, methods_order_harmonic, datasets_order, Path(args.output_dir) / "harmonic_errors_times_k_l.pdf", title=r"Harmonic Centrality Error and Running Time over $k$ and $\ell$")
     times_errors_k_l_plot(summaries_df, "lin", palette, n_threads, c, delta, methods_order_lin, datasets_order, Path(args.output_dir) / "lin_errors_times_k_l.pdf", title=r"Lin's Index Error and Running Time over $k$ and $\ell$")
 
@@ -1433,7 +1767,4 @@ if __name__ == "__main__":
     
     times_errors_configs_plot(summaries_df, colors, n_threads, datasets_order, Path(args.output_dir) / "harmonic_errors_times_config.pdf", title=r"Harmonic Centrality Error and Running Time with $\ell = 1$")
     
-    times_errors_c_plot(summaries_df, palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "lin_times_errors_c.pdf", title=r"Error and Time over $c$")
-    
-    times_errors_delta_plot(summaries_df, "harmonic", palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "harmonic_times_errors_delta.pdf", title=r"Error and Time over $\delta$")
-    times_errors_delta_plot(summaries_df, "lin", palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "lin_times_errors_delta.pdf", title=r"Error and Time over $\delta$")
+    sensitivity_plot(summaries_df, palette, n_threads, k, l, datasets_order, Path(args.output_dir) / "sensitivity.pdf", title=r"Sensitivity to $\delta$ and $c$")
