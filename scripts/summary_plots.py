@@ -52,6 +52,16 @@ def bold(text):
     """
     return rf"\textbf{{{text}}}" if USE_LATEX else text
 
+def sc(label):
+    """
+    Returns the label of a method with the name of the method in small caps (with LaTeX), leaving any parameters
+    in parentheses, e.g. ($\\ell=20$), and any "/" between two names as they are.
+    """
+    if not USE_LATEX:
+        return label
+    name, sep, rest = label.partition(" (")
+    return " / ".join(rf"\textsc{{{n}}}" for n in name.split(" / ")) + sep + rest
+
 def add_title(fig, title, legend=None, fontsize=22, pad=None):
     """
     Adds a bold title at the top of the figure, above the legend if the figure has one above the subplots,
@@ -194,7 +204,7 @@ def times_k_l_plot(plot_df, centrality, palette, n_threads, c, delta, methods_or
     for j in range(n_legend_cols):
         for row in legend_rows:
             if j < len(row):
-                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+                handles.append(Patch(facecolor=config_palette[row[j]], label=sc(row[j])))
             else:
                 handles.append(Patch(visible=False, label=""))
     legend = fig.legend(
@@ -318,7 +328,7 @@ def times_configs_plot(plot_df, colors, n_threads, datasets_order, output_path, 
     for j in range(n_legend_cols):
         for row in legend_rows:
             if j < len(row):
-                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+                handles.append(Patch(facecolor=config_palette[row[j]], label=sc(row[j])))
             else:
                 handles.append(Patch(visible=False, label=""))
     legend = fig.legend(
@@ -468,7 +478,7 @@ def errors_k_l_plot(plot_df, centrality, palette, n_threads, c, delta, methods_o
     for j in range(n_legend_cols):
         for row in legend_rows:
             if j < len(row):
-                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+                handles.append(Patch(facecolor=config_palette[row[j]], label=sc(row[j])))
             else:
                 handles.append(Patch(visible=False, label=""))
     legend = fig.legend(
@@ -590,7 +600,7 @@ def errors_configs_plot(plot_df, colors, n_threads, datasets_order, output_path,
     for j in range(n_legend_cols):
         for row in legend_rows:
             if j < len(row):
-                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+                handles.append(Patch(facecolor=config_palette[row[j]], label=sc(row[j])))
             else:
                 handles.append(Patch(visible=False, label=""))
     legend = fig.legend(
@@ -853,8 +863,8 @@ def time_error_plots(lin_plot_df, harmonic_plot_df, palette, markers, methods_or
 
     # data, title and minimum value of the x axis for each subplot
     subplots = [
-        (lin_plot_df, "Lin's Index", 1e-1),
         (harmonic_plot_df, "Harmonic Centrality", 1e-2),
+        (lin_plot_df, "Lin's Index", 1e-1),
     ]
 
     # iterate over the subplots
@@ -914,30 +924,34 @@ def time_error_plots(lin_plot_df, harmonic_plot_df, palette, markers, methods_or
     # set shared axes labels
     x_label = fig.supxlabel("Time (s)", fontsize=16)
     y_label = fig.supylabel("Error (MAE)", fontsize=16)
-
-    # create a shared legend with methods above the subplots
-    method_labels = [m if m_lin == m_harmonic else f"{m_lin} / {m_harmonic}" for m, m_lin, m_harmonic in zip(methods_order_lin, methods_order_lin, methods_order_harmonic)]
-    method_handles = [Line2D([], [], marker="o", linestyle="none", color=palette[m], label=label, markersize=12, markeredgewidth=0) for m, label in zip(methods_order_lin, method_labels)]
-    method_legend = fig.legend(
-        handles=method_handles, title="Method",
-        loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=len(method_handles), frameon=False,
-        title_fontsize=16,
-        fontsize=14
-    )
-
-    # create a shared legend with datasets below the subplots
+    
+    # create a shared legend with datasets above the subplots
     dataset_handles = [Line2D([], [], marker=markers[d], linestyle="none", color="lightgray", label=d, markersize=12 if markers[d] != "*" else 12 * 1.3, markeredgewidth=0.5) for d in datasets_order]
     dataset_legend = fig.legend(
         handles=dataset_handles, title="Dataset",
-        loc="upper center",
-        bbox_to_anchor=(0.5, 0.0),
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.0),
         ncol=len(datasets_order),
         frameon=False,
         title_fontsize=16,
         fontsize=14
     )
 
-    # add the title of the figure, if any
+    # create a shared legend with methods above the legend with datasets: its position is computed from
+    # the top of the legend with datasets, which is known only after drawing the figure
+    # create a shared legend with methods above the subplots
+    method_labels = [m if m_lin == m_harmonic else f"{m_lin} / {m_harmonic}" for m, m_lin, m_harmonic in zip(methods_order_lin, methods_order_lin, methods_order_harmonic)]
+    method_handles = [Line2D([], [], marker="o", linestyle="none", color=palette[m], label=sc(label), markersize=12, markeredgewidth=0) for m, label in zip(methods_order_lin, method_labels)]
+    fig.canvas.draw()
+    dataset_legend_top = dataset_legend.get_window_extent().transformed(fig.transFigure.inverted()).y1
+    method_legend = fig.legend(
+        handles=method_handles, title="Method",
+        loc="lower center", bbox_to_anchor=(0.5, dataset_legend_top + 0.02), ncol=len(method_handles), frameon=False,
+        title_fontsize=16,
+        fontsize=14
+    )
+
+    # add the title of the figure, if any (above the legend with methods)
     extra_artists = [method_legend, dataset_legend, x_label, y_label]
     if title is not None:
         extra_artists.append(add_title(fig, title, method_legend))
@@ -1105,7 +1119,7 @@ def times_errors_k_l_plot(plot_df, centrality, palette, n_threads, c, delta, met
     for j in range(n_legend_cols):
         for row in legend_rows:
             if j < len(row):
-                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+                handles.append(Patch(facecolor=config_palette[row[j]], label=sc(row[j])))
             else:
                 handles.append(Patch(visible=False, label=""))
     legend = fig.legend(
@@ -1260,7 +1274,7 @@ def times_errors_configs_plot(plot_df, colors, n_threads, datasets_order, output
     for j in range(n_legend_cols):
         for row in legend_rows:
             if j < len(row):
-                handles.append(Patch(facecolor=config_palette[row[j]], label=row[j]))
+                handles.append(Patch(facecolor=config_palette[row[j]], label=sc(row[j])))
             else:
                 handles.append(Patch(visible=False, label=""))
     legend = fig.legend(
@@ -1425,7 +1439,7 @@ def times_errors_delta_plots(plot_df, palette, n_threads, k, l, datasets_order, 
         extra_artists.append(subfig.supxlabel(bold(block_label), fontsize=18, fontweight="bold"))
 
     # create a single, shared legend above the whole figure, with the PPS method of each centrality
-    handles = [Patch(facecolor=pps_colors[method], label=method) for _, _, method, _ in blocks]
+    handles = [Patch(facecolor=pps_colors[method], label=sc(method)) for _, _, method, _ in blocks]
     legend = fig.legend(
         handles=handles,
         title="Method",
@@ -1590,7 +1604,7 @@ def sensitivity_plot(plot_df, palette, n_threads, k, l, datasets_order, output_p
         extra_artists.append(subfig.supxlabel(bold(block_label), fontsize=18, fontweight="bold"))
 
     # create a single, shared legend above the whole figure, with the method of each block
-    handles = [Patch(facecolor=method_colors[method_name], label=method_name) for *_, method_name, _ in blocks]
+    handles = [Patch(facecolor=method_colors[method_name], label=sc(method_name)) for *_, method_name, _ in blocks]
     legend = fig.legend(
         handles=handles,
         title="Method",
